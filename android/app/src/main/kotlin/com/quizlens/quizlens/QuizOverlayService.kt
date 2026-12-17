@@ -170,9 +170,9 @@ class QuizOverlayService : Service() {
             screenW = max(1, dm.widthPixels)
             screenH = max(1, dm.heightPixels)
         }
-        val scale = min(1.0f, 720f / screenW.toFloat())
-        captureW = max(360, (screenW * scale).roundToInt())
-        captureH = max(640, (screenH * scale).roundToInt())
+        val scale = min(1.0f, 900f / max(screenW, screenH).toFloat())
+        captureW = max(2, (screenW * scale).roundToInt())
+        captureH = max(2, (screenH * scale).roundToInt())
     }
 
     private fun setupMediaProjection(resultCode: Int, data: Intent) {
@@ -504,7 +504,7 @@ class QuizOverlayService : Service() {
                     rawBmp.recycle()
 
                     val out = ByteArrayOutputStream()
-                    cropped.compress(Bitmap.CompressFormat.JPEG, 74, out)
+                    cropped.compress(Bitmap.CompressFormat.JPEG, 82, out)
                     cropped.recycle()
                     out.toByteArray()
                 } finally {
@@ -566,6 +566,8 @@ class QuizOverlayService : Service() {
                 strokePx = dp(answerStrokeWidthDp).toFloat(),
                 fillOpacity = answerFillOpacity,
                 alphaFactor = answerOpacity,
+                screenW = screenW.toFloat(),
+                screenH = screenH.toFloat(),
                 targets = targets
             )
             root.addView(
@@ -607,15 +609,26 @@ class QuizOverlayService : Service() {
         }
 
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
+            screenW,
+            screenH,
             overlayWindowType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
-        )
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 0
+            y = 0
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         try {
             windowManager.addView(root, params)
             answerOverlayView = root
@@ -736,8 +749,11 @@ class QuizOverlayService : Service() {
         private val strokePx: Float,
         fillOpacity: Float,
         alphaFactor: Float,
+        private val screenW: Float,
+        private val screenH: Float,
         private val targets: List<Map<String, Double>>
     ) : View(context) {
+        private val locOnScreen = IntArray(2)
         private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
             color = Color.argb(
@@ -779,29 +795,36 @@ class QuizOverlayService : Service() {
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            val w = width.toFloat()
-            val h = height.toFloat()
-            if (w <= 0f || h <= 0f) return
+            val sw = if (screenW > 0f) screenW else width.toFloat()
+            val sh = if (screenH > 0f) screenH else height.toFloat()
+            if (sw <= 0f || sh <= 0f) return
+
+            // Compensate for any status bar / display cutout window offset so
+            // screenshot pixel coordinates map 1:1 to physical screen pixels.
+            getLocationOnScreen(locOnScreen)
+            val offX = locOnScreen[0].toFloat()
+            val offY = locOnScreen[1].toFloat()
 
             for (t in targets) {
-                val nx = ((t["x"] ?: 500.0) / 1000.0).toFloat().coerceIn(0.02f, 0.98f)
-                val ny = ((t["y"] ?: 500.0) / 1000.0).toFloat().coerceIn(0.02f, 0.98f)
-                val cx = nx * w
-                val cy = ny * h
-                val xmin = ((t["xmin"] ?: (nx * 1000.0 - 180.0)) / 1000.0).toFloat().coerceIn(0.01f, 0.99f) * w
-                val ymin = ((t["ymin"] ?: (ny * 1000.0 - 35.0)) / 1000.0).toFloat().coerceIn(0.01f, 0.99f) * h
-                val xmax = ((t["xmax"] ?: (nx * 1000.0 + 180.0)) / 1000.0).toFloat().coerceIn(0.01f, 0.99f) * w
-                val ymax = ((t["ymax"] ?: (ny * 1000.0 + 35.0)) / 1000.0).toFloat().coerceIn(0.01f, 0.99f) * h
+                val rawXmin = (t["xmin"] ?: ((t["x"] ?: 500.0) - 140.0)).toFloat().coerceIn(0f, 1000f)
+                val rawYmin = (t["ymin"] ?: ((t["y"] ?: 500.0) - 24.0)).toFloat().coerceIn(0f, 1000f)
+                val rawXmax = (t["xmax"] ?: ((t["x"] ?: 500.0) + 140.0)).toFloat().coerceIn(0f, 1000f)
+                val rawYmax = (t["ymax"] ?: ((t["y"] ?: 500.0) + 24.0)).toFloat().coerceIn(0f, 1000f)
+
+                val left = (min(rawXmin, rawXmax) / 1000f) * sw - offX
+                val top = (min(rawYmin, rawYmax) / 1000f) * sh - offY
+                val right = (max(rawXmin, rawXmax) / 1000f) * sw - offX
+                val bottom = (max(rawYmin, rawYmax) / 1000f) * sh - offY
+
+                val cx = ((t["x"]?.toFloat()?.coerceIn(0f, 1000f) ?: ((rawXmin + rawXmax) / 2f)) / 1000f) * sw - offX
+                val cy = ((t["y"]?.toFloat()?.coerceIn(0f, 1000f) ?: ((rawYmin + rawYmax) / 2f)) / 1000f) * sh - offY
 
                 if (mode == "highlight") {
-                    val rect = RectF(
-                        min(xmin, xmax),
-                        min(ymin, ymax),
-                        max(xmin, xmax),
-                        max(ymin, ymax)
-                    )
-                    canvas.drawRoundRect(rect, 18f, 18f, highlightFillPaint)
-                    canvas.drawRoundRect(rect, 18f, 18f, highlightStrokePaint)
+                    val padX = max(6f, strokePx)
+                    val padY = max(4f, strokePx * 0.7f)
+                    val rect = RectF(left - padX, top - padY, right + padX, bottom + padY)
+                    canvas.drawRoundRect(rect, 14f, 14f, highlightFillPaint)
+                    canvas.drawRoundRect(rect, 14f, 14f, highlightStrokePaint)
                 } else {
                     val r = dotSizePx / 2f
                     when (dotStyle) {
@@ -818,8 +841,8 @@ class QuizOverlayService : Service() {
                             canvas.drawCircle(cx, cy, r * 0.45f, dotPaint)
                         }
                         "underline" -> {
-                            val yLine = max(ymin, ymax)
-                            canvas.drawLine(min(xmin, xmax), yLine, max(xmin, xmax), yLine, highlightStrokePaint)
+                            val yLine = bottom + max(3f, strokePx * 0.6f)
+                            canvas.drawLine(left, yLine, right, yLine, highlightStrokePaint)
                         }
                         else -> {
                             canvas.drawCircle(cx, cy, r * 1.65f, ringPaint)

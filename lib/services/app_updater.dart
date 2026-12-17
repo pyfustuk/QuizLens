@@ -25,7 +25,7 @@ class AppUpdater {
 
   static const String repoOwner = 'pyfustuk';
   static const String repoName = 'QuizLens';
-  static const String fallbackVersion = '1.1.0';
+  static const String fallbackVersion = '1.2.0';
   static const MethodChannel _ch = MethodChannel('com.quizlens.quizlens/native');
 
   final http.Client _http;

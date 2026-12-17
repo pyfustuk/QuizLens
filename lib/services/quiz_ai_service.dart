@@ -20,8 +20,8 @@ class QuizAiService {
   static const String compactPrompt =
       'Solve the quiz/test on this screenshot. Return ONLY minified JSON without markdown: '
       '{"shortAnswer":"letter+value (e.g. Б) 1991)","explanation":"1 short sentence in Ukrainian",'
-      '"targets":[{"x":500,"y":600,"xmin":100,"ymin":560,"xmax":900,"ymax":640}]}. '
-      'Coordinates 0..1000 mark the exact correct answer option(s).';
+      '"targets":[{"box_2d":[ymin,xmin,ymax,xmax]}]}. '
+      'Each box_2d must tightly bound the exact correct answer option row/button on the image in 0..1000 coordinates [ymin,xmin,ymax,xmax].';
 
   static Map<String, dynamic> buildSolvePayload(Uint8List jpegBytes) {
     return {
@@ -416,23 +416,60 @@ class QuizAiService {
     final rawTargets = obj['targets'];
     final targets = <QuizTargetBox>[];
     if (rawTargets is List) {
-      for (final item in rawTargets.whereType<Map>()) {
-        final x = (item['x'] as num?)?.toDouble() ?? 500;
-        final y = (item['y'] as num?)?.toDouble() ?? 500;
-        final xmin = (item['xmin'] as num?)?.toDouble() ?? (x - 180);
-        final ymin = (item['ymin'] as num?)?.toDouble() ?? (y - 35);
-        final xmax = (item['xmax'] as num?)?.toDouble() ?? (x + 180);
-        final ymax = (item['ymax'] as num?)?.toDouble() ?? (y + 35);
-        targets.add(
-          QuizTargetBox(
-            x: x.clamp(0, 1000),
-            y: y.clamp(0, 1000),
-            xmin: xmin.clamp(0, 1000),
-            ymin: ymin.clamp(0, 1000),
-            xmax: xmax.clamp(0, 1000),
-            ymax: ymax.clamp(0, 1000),
-          ),
-        );
+      for (final item in rawTargets) {
+        if (item is Map) {
+          final box2d = item['box_2d'];
+          if (box2d is List && box2d.length == 4) {
+            final ymin = ((box2d[0] as num?)?.toDouble() ?? 500).clamp(0.0, 1000.0);
+            final xmin = ((box2d[1] as num?)?.toDouble() ?? 200).clamp(0.0, 1000.0);
+            final ymax = ((box2d[2] as num?)?.toDouble() ?? 560).clamp(0.0, 1000.0);
+            final xmax = ((box2d[3] as num?)?.toDouble() ?? 800).clamp(0.0, 1000.0);
+            final x = (xmin + xmax) / 2.0;
+            final y = (ymin + ymax) / 2.0;
+            targets.add(
+              QuizTargetBox(
+                x: x,
+                y: y,
+                xmin: xmin < xmax ? xmin : xmax,
+                ymin: ymin < ymax ? ymin : ymax,
+                xmax: xmax > xmin ? xmax : xmin,
+                ymax: ymax > ymin ? ymax : ymin,
+              ),
+            );
+            continue;
+          }
+          final x = (item['x'] as num?)?.toDouble() ?? 500;
+          final y = (item['y'] as num?)?.toDouble() ?? 500;
+          final xmin = (item['xmin'] as num?)?.toDouble() ?? (x - 180);
+          final ymin = (item['ymin'] as num?)?.toDouble() ?? (y - 35);
+          final xmax = (item['xmax'] as num?)?.toDouble() ?? (x + 180);
+          final ymax = (item['ymax'] as num?)?.toDouble() ?? (y + 35);
+          targets.add(
+            QuizTargetBox(
+              x: x.clamp(0, 1000),
+              y: y.clamp(0, 1000),
+              xmin: xmin.clamp(0, 1000),
+              ymin: ymin.clamp(0, 1000),
+              xmax: xmax.clamp(0, 1000),
+              ymax: ymax.clamp(0, 1000),
+            ),
+          );
+        } else if (item is List && item.length == 4) {
+          final ymin = ((item[0] as num?)?.toDouble() ?? 500).clamp(0.0, 1000.0);
+          final xmin = ((item[1] as num?)?.toDouble() ?? 200).clamp(0.0, 1000.0);
+          final ymax = ((item[2] as num?)?.toDouble() ?? 560).clamp(0.0, 1000.0);
+          final xmax = ((item[3] as num?)?.toDouble() ?? 800).clamp(0.0, 1000.0);
+          targets.add(
+            QuizTargetBox(
+              x: (xmin + xmax) / 2.0,
+              y: (ymin + ymax) / 2.0,
+              xmin: xmin < xmax ? xmin : xmax,
+              ymin: ymin < ymax ? ymin : ymax,
+              xmax: xmax > xmin ? xmax : xmin,
+              ymax: ymax > ymin ? ymax : ymin,
+            ),
+          );
+        }
       }
     }
 
